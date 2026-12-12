@@ -99,6 +99,8 @@ def ratio_value(co, ratio, year):
         return g("net profit") / g("revenue") * 100, f"Net Profit {fmt(g('net profit'))} / Revenue {fmt(g('revenue'))} x 100 (%)"
     # ✏️ TODO 1: add "interest_coverage" = EBITDA / Interest (how many times profit covers interest).
     #    Copy the pattern of the lines above. Below 2.0 is a red flag for a lender.
+    if ratio == "interest_coverage":
+        return g("ebitda") / g("interest"), f"EBITDA {fmt(g('ebitda'))} / Interest {fmt(g('interest'))}"
     return None, f"ratio '{ratio}' is not implemented yet"
 
 
@@ -133,7 +135,23 @@ def search_notes(company: str, query: str) -> str:
 
 # ★ BONUS: write a tool compare_companies(ratios: list[str], year: str) -> str that returns a small
 #   markdown table with both companies side by side (use ratio_value), and add it to NUMBER_TOOLS.
-NUMBER_TOOLS = [get_figure, compute_ratio, trend]      # the numbers analyst's tools
+@tool
+def compare_companies(ratios: list[str], year: str) -> str:
+    """Compare requested financial ratios for KAVERI and SAHYADRI in one markdown table."""
+    lines = ["| Ratio | KAVERI | SAHYADRI |", "|---|---:|---:|"]
+    for ratio in ratios:
+        values = []
+        for company in ("KAVERI", "SAHYADRI"):
+            value, _ = ratio_value(company, ratio, year.upper())
+            if value is None:
+                values.append("N/A")
+            else:
+                values.append(f"{value:.2f}%" if ratio == "net_margin" else f"{value:.2f}")
+        lines.append(f"| {ratio} | {values[0]} | {values[1]} |")
+    return "\n".join(lines) + f"\n[R:BOTH:{year.upper()}]"
+
+
+NUMBER_TOOLS = [get_figure, compute_ratio, trend, compare_companies]      # the numbers analyst's tools
 NOTE_TOOLS = [search_notes]                            # the notes reader's tools
 TOOLS = NUMBER_TOOLS + NOTE_TOOLS
 
@@ -248,8 +266,22 @@ def guard_check(answer: str, s: KitState) -> list[str]:
     """Return a list of problems (empty = OK).
     ✏️ TODO 3: every number in the answer must appear in the evidence (tool results) or the facts.
        Use numbers_in(answer) and numbers_in(" ".join(s.get("evidence", [])) + str(s.get("facts", ""))).
-       Allow a small rounding difference (1%). Return e.g. ["number not in the statements: 1540"]."""
-    return []
+    Every answer number above 31 must match a number in the evidence, facts, or request."""
+    known_text = " ".join(s.get("evidence", [])) + " " + str(s.get("facts", "")) + " " + s["request"]
+    known = numbers_in(known_text)
+    problems = []
+
+    for n in numbers_in(answer):
+        is_year = 1900 <= n <= 2100
+        if n <= 31 or is_year:
+            continue
+        if not any(abs(n - k) <= abs(n) * 0.01 for k in known):
+            formatted = f"{n:.0f}" if n.is_integer() else f"{n:g}"
+            problem = f"number not in the statements: {formatted}"
+            if problem not in problems:
+                problems.append(problem)
+
+    return problems
 
 
 guardrail = make_guardrail(guard_check)
@@ -259,7 +291,7 @@ guardrail = make_guardrail(guard_check)
 def needs_review(s: KitState) -> bool:
     """✏️ TODO 2: a red-flag report (intent task == "red_flags") goes to a senior credit analyst before it is shared.
     (Answers with guardrail flags always go to review — kitbase does that for you.)"""
-    return False
+    return s["intent"]["task"] == "red_flags"
 
 
 def bonus_outputs(s: KitState) -> dict:
